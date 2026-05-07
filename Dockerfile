@@ -28,11 +28,7 @@ RUN poetry install --no-root --without dev
 
 COPY . .
 
-RUN mkdir -p /data /repo \
-    && groupadd -r bot && useradd -r -g bot -d /app -s /bin/bash bot \
-    && chown -R bot:bot /app /data /repo
-
-USER bot
+RUN mkdir -p /data /repo
 
 EXPOSE 8443
 
