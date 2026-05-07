@@ -31,6 +31,7 @@ from telegram.ext import (
 
 from ..claude.sdk_integration import StreamUpdate
 from ..config.settings import Settings
+from ..integrations import nektool_memory
 from ..projects import PrivateTopicsUnavailableError
 from .utils.draft_streamer import DraftStreamer, generate_draft_id
 from .utils.html_format import escape_html
@@ -328,6 +329,8 @@ class MessageOrchestrator:
             ("verbose", self.agentic_verbose),
             ("repo", self.agentic_repo),
             ("restart", command.restart_command),
+            ("save_fact", self.agentic_save_fact),
+            ("recall", self.agentic_recall),
         ]
         if self.settings.enable_project_threads:
             handlers.append(("sync_threads", command.sync_threads))
@@ -461,6 +464,8 @@ class MessageOrchestrator:
                 BotCommand("verbose", "Set output verbosity (0/1/2)"),
                 BotCommand("repo", "List repos / switch workspace"),
                 BotCommand("restart", "Restart the bot"),
+                BotCommand("save_fact", "Save fact: subject|predicate|object|importance"),
+                BotCommand("recall", "Search memory facts: query"),
             ]
             if self.settings.enable_project_threads:
                 commands.append(BotCommand("sync_threads", "Sync project topics"))
@@ -621,6 +626,90 @@ class MessageOrchestrator:
             f"Verbosity set to <b>{level}</b> ({labels[level]})",
             parse_mode="HTML",
         )
+
+    async def agentic_save_fact(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Save a fact to long-term memory: /save_fact subject|predicate|object|importance."""
+        user_id = update.effective_user.id
+        raw = update.message.text or ""
+        payload = raw.split(None, 1)[1] if " " in raw else ""
+
+        parts = [p.strip() for p in payload.split("|")]
+        if len(parts) < 3:
+            await update.message.reply_text(
+                "Usage: <code>/save_fact subject|predicate|object|importance</code>\n"
+                "Example: <code>/save_fact jesus likes pozole_rojo|8</code>\n"
+                "importance is optional (1-10, default 5).",
+                parse_mode="HTML",
+            )
+            return
+
+        subject, predicate, object_ = parts[0], parts[1], parts[2]
+        importance = 5
+        if len(parts) >= 4 and parts[3]:
+            try:
+                importance = max(1, min(10, int(parts[3])))
+            except ValueError:
+                importance = 5
+
+        try:
+            result = await nektool_memory.save_fact_explicit(
+                subject=subject,
+                predicate=predicate,
+                object_=object_,
+                telegram_user_id=user_id,
+                importance=importance,
+            )
+            fact_id = result.get("id") if isinstance(result, dict) else None
+            await update.message.reply_text(
+                f"Saved: <b>({subject})</b> {predicate} <b>({object_})</b> "
+                f"[importance={importance}]"
+                + (f"\nid: <code>{fact_id}</code>" if fact_id else ""),
+                parse_mode="HTML",
+            )
+        except PermissionError as e:
+            await update.message.reply_text(f"Denied: {e}")
+        except Exception as e:
+            logger.error("save_fact failed", error=str(e), user_id=user_id)
+            await update.message.reply_text(f"Failed to save: {str(e)[:200]}")
+
+    async def agentic_recall(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Search memory facts by similarity: /recall query."""
+        user_id = update.effective_user.id
+        raw = update.message.text or ""
+        query = raw.split(None, 1)[1].strip() if " " in raw else ""
+
+        if not query:
+            await update.message.reply_text(
+                "Usage: <code>/recall your query</code>\n"
+                "Example: <code>/recall who is David Torres</code>",
+                parse_mode="HTML",
+            )
+            return
+
+        try:
+            facts = await nektool_memory.search_facts(query, top_k=5)
+        except Exception as e:
+            logger.error("recall failed", error=str(e), user_id=user_id)
+            await update.message.reply_text(f"Search failed: {str(e)[:200]}")
+            return
+
+        if not facts:
+            await update.message.reply_text("No matching facts found.")
+            return
+
+        lines = [f"<b>Top {len(facts)} facts for:</b> {query}\n"]
+        for f in facts:
+            s = f.get("subject", "?")
+            p = f.get("predicate", "?")
+            o = f.get("object", "?")
+            imp = f.get("importance", 5)
+            sim = f.get("similarity", 0.0)
+            lines.append(f"• ({s}) {p} ({o}) [imp={imp}, sim={sim:.2f}]")
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
 
     def _format_verbose_progress(
         self,
@@ -1004,10 +1093,14 @@ class MessageOrchestrator:
         # Independent typing heartbeat — stays alive even with no stream events
         heartbeat = self._start_typing_heartbeat(chat)
 
+        # Nektool cross-canal memory: enrich prompt with WM + facts, persist user turn
+        enriched_prompt = await nektool_memory.enrich_prompt(message_text, user_id)
+        await nektool_memory.save_user_turn(message_text, user_id)
+
         success = True
         try:
             claude_response = await claude_integration.run_command(
-                prompt=message_text,
+                prompt=enriched_prompt,
                 working_directory=current_dir,
                 user_id=user_id,
                 session_id=session_id,
@@ -1021,6 +1114,11 @@ class MessageOrchestrator:
                 context.user_data["force_new_session"] = False
 
             context.user_data["claude_session_id"] = claude_response.session_id
+
+            # Persist assistant turn for cross-canal memory
+            await nektool_memory.save_assistant_turn(
+                claude_response.content or "", user_id
+            )
 
             # Track directory changes
             from .handlers.message import _update_working_directory_from_claude_response

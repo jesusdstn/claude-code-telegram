@@ -1,0 +1,54 @@
+app = "nektool-channels"
+primary_region = "dfw"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  STORAGE_PATH = "/data/data.db"
+  PROJECT_DATABASE_PATH = "/data/projects.db"
+  LOG_LEVEL = "INFO"
+  ENABLE_API_SERVER = "true"
+  API_SERVER_HOST = "0.0.0.0"
+  API_SERVER_PORT = "8443"
+  USE_SDK = "true"
+  RATE_LIMIT_REQUESTS = "30"
+  RATE_LIMIT_WINDOW = "60"
+  CLAUDE_TIMEOUT_SECONDS = "300"
+  CLAUDE_MAX_TURNS = "20"
+
+[[mounts]]
+  source = "data"
+  destination = "/data"
+  initial_size = "1gb"
+
+[[mounts]]
+  source = "repo"
+  destination = "/repo"
+  initial_size = "2gb"
+
+[[services]]
+  protocol = "tcp"
+  internal_port = 8443
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
+    force_https = true
+
+  [[services.ports]]
+    port = 443
+    handlers = ["tls", "http"]
+
+  [[services.tcp_checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"
+  cpus = 1
