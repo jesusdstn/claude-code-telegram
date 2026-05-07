@@ -3,11 +3,15 @@
 # Idempotent: safe to run on every container start.
 set -euo pipefail
 
-REPO_DIR="/repo/nektool"
+REPO_DIR="${NEKTOOL_REPO_DIR:-/data/repo/nektool}"
 GIT_REMOTE="${NEKTOOL_GIT_REMOTE:-https://github.com/jesusdstn/nektool.git}"
 GIT_BRANCH="${NEKTOOL_GIT_BRANCH:-bot/main}"
+DB_DIR="${NEKTOOL_DB_DIR:-/data/db}"
 
 log() { echo "[bootstrap] $*"; }
+
+mkdir -p "${DB_DIR}"
+mkdir -p "$(dirname "${REPO_DIR}")"
 
 # Allow git operations on the volume regardless of UID mismatches.
 git config --global --add safe.directory '*' >/dev/null

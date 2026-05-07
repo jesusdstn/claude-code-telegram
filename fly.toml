@@ -5,8 +5,8 @@ primary_region = "dfw"
   dockerfile = "Dockerfile"
 
 [env]
-  STORAGE_PATH = "/data/data.db"
-  PROJECT_DATABASE_PATH = "/data/projects.db"
+  STORAGE_PATH = "/data/db/data.db"
+  PROJECT_DATABASE_PATH = "/data/db/projects.db"
   LOG_LEVEL = "INFO"
   ENABLE_API_SERVER = "true"
   API_SERVER_HOST = "0.0.0.0"
@@ -20,12 +20,7 @@ primary_region = "dfw"
 [[mounts]]
   source = "data"
   destination = "/data"
-  initial_size = "1gb"
-
-[[mounts]]
-  source = "repo"
-  destination = "/repo"
-  initial_size = "2gb"
+  initial_size = "3gb"
 
 [[services]]
   protocol = "tcp"
