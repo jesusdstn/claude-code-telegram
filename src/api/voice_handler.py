@@ -78,11 +78,11 @@ def _twiml(*body_lines: str) -> str:
 def _twiml_initial_greeting(action_url: str, max_seconds: int) -> str:
     return _twiml(
         '  <Say language="es-MX" voice="Polly.Mia-Neural">'
-        "Soy Ares. Te escucho."
+        "Soy Ares. Después del beep, dime."
         "</Say>",
         f'  <Record action="{action_url}" method="POST" '
-        f'maxLength="{max_seconds}" timeout="2" '
-        'playBeep="false" trim="trim-silence" '
+        f'maxLength="{max_seconds}" timeout="5" '
+        'playBeep="true" trim="trim-silence" '
         'finishOnKey="#" />',
         '  <Say language="es-MX" voice="Polly.Mia-Neural">'
         "No te escuché. Adiós."
@@ -94,8 +94,8 @@ def _twiml_play_then_record(audio_url: str, action_url: str, max_seconds: int) -
     return _twiml(
         f"  <Play>{audio_url}</Play>",
         f'  <Record action="{action_url}" method="POST" '
-        f'maxLength="{max_seconds}" timeout="2" '
-        'playBeep="false" trim="trim-silence" '
+        f'maxLength="{max_seconds}" timeout="5" '
+        'playBeep="true" trim="trim-silence" '
         'finishOnKey="#" />',
     )
 
@@ -203,7 +203,13 @@ async def _call_claude(enriched_prompt: str, settings: Settings) -> str:
     except ImportError:
         return "Anthropic SDK no disponible."
 
-    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+    raw_key = settings.anthropic_api_key
+    if hasattr(raw_key, "get_secret_value"):
+        raw_key = raw_key.get_secret_value()
+    elif raw_key is not None:
+        raw_key = str(raw_key)
+
+    client = anthropic.AsyncAnthropic(api_key=raw_key)
     try:
         msg = await client.messages.create(
             model="claude-sonnet-4-5",
@@ -329,11 +335,11 @@ def register_voice_routes(app: FastAPI, settings: Settings) -> None:
             return Response(
                 content=_twiml(
                     '  <Say language="es-MX" voice="Polly.Mia-Neural">'
-                    "No te entendí. Intenta de nuevo."
+                    "No te escuché bien. Después del beep, intenta de nuevo."
                     "</Say>",
                     f'  <Record action="{process_url}" method="POST" '
-                    f'maxLength="{max_rec}" timeout="2" '
-                    'playBeep="false" trim="trim-silence" '
+                    f'maxLength="{max_rec}" timeout="5" '
+                    'playBeep="true" trim="trim-silence" '
                     'finishOnKey="#" />',
                     '  <Say language="es-MX" voice="Polly.Mia-Neural">Adiós.</Say>',
                 ),
