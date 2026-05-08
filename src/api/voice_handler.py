@@ -81,7 +81,7 @@ def _twiml_initial_greeting(action_url: str, max_seconds: int) -> str:
         "Soy Ares. Después del beep, dime."
         "</Say>",
         f'  <Record action="{action_url}" method="POST" '
-        f'maxLength="{max_seconds}" timeout="5" '
+        f'maxLength="{max_seconds}" timeout="3" '
         'playBeep="true" trim="trim-silence" '
         'finishOnKey="#" />',
         '  <Say language="es-MX" voice="Polly.Mia-Neural">'
@@ -94,7 +94,7 @@ def _twiml_play_then_record(audio_url: str, action_url: str, max_seconds: int) -
     return _twiml(
         f"  <Play>{audio_url}</Play>",
         f'  <Record action="{action_url}" method="POST" '
-        f'maxLength="{max_seconds}" timeout="5" '
+        f'maxLength="{max_seconds}" timeout="3" '
         'playBeep="true" trim="trim-silence" '
         'finishOnKey="#" />',
     )
@@ -338,7 +338,7 @@ def register_voice_routes(app: FastAPI, settings: Settings) -> None:
                     "No te escuché bien. Después del beep, intenta de nuevo."
                     "</Say>",
                     f'  <Record action="{process_url}" method="POST" '
-                    f'maxLength="{max_rec}" timeout="5" '
+                    f'maxLength="{max_rec}" timeout="3" '
                     'playBeep="true" trim="trim-silence" '
                     'finishOnKey="#" />',
                     '  <Say language="es-MX" voice="Polly.Mia-Neural">Adiós.</Say>',
