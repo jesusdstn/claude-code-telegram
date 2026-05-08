@@ -37,6 +37,12 @@ def create_api_app(
     async def health_check() -> Dict[str, str]:
         return {"status": "ok"}
 
+    # T6.A · Voice routes (Twilio + Deepgram + ElevenLabs batch MVP)
+    if settings.enable_voice_calls:
+        from .voice_handler import register_voice_routes
+
+        register_voice_routes(app, settings)
+
     @app.post("/webhooks/{provider}")
     async def receive_webhook(
         provider: str,

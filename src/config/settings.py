@@ -330,6 +330,66 @@ class Settings(BaseSettings):
         ge=0.0,
     )
 
+    # T6.A · Voice (Twilio + Deepgram + ElevenLabs) — batch MVP (Edu-Op-Sim peldaño)
+    enable_voice_calls: bool = Field(
+        False, description="Enable Twilio voice inbound/outbound endpoints"
+    )
+    twilio_account_sid: Optional[str] = Field(
+        None, description="Twilio Account SID (AC-prefixed)"
+    )
+    twilio_auth_token: Optional[str] = Field(
+        None, description="Twilio Auth Token (used for signature validation + REST)"
+    )
+    twilio_phone_number: Optional[str] = Field(
+        None, description="Twilio E.164 phone number for inbound/outbound calls"
+    )
+    twilio_phone_number_sid: Optional[str] = Field(
+        None, description="Twilio IncomingPhoneNumber SID (PN-prefixed)"
+    )
+    twilio_webhook_validation: Literal["strict", "permissive", "off"] = Field(
+        "strict",
+        description=(
+            "Twilio signature validation mode: strict=fail-closed, "
+            "permissive=log-only, off=disabled (testing only)"
+        ),
+    )
+    deepgram_api_key: Optional[str] = Field(
+        None, description="Deepgram API key for voice STT"
+    )
+    deepgram_model: str = Field(
+        "nova-2", description="Deepgram model for batch transcription"
+    )
+    deepgram_language: str = Field(
+        "multi", description="Deepgram language (multi=ES+EN auto-detect)"
+    )
+    elevenlabs_api_key: Optional[str] = Field(
+        None, description="ElevenLabs API key for TTS"
+    )
+    elevenlabs_voice_id: Optional[str] = Field(
+        None, description="Default ElevenLabs voice ID for assistant responses"
+    )
+    elevenlabs_model: str = Field(
+        "eleven_turbo_v2_5",
+        description="ElevenLabs TTS model (turbo_v2_5 = low-latency multilingual)",
+    )
+    voice_spend_cap_usd_monthly: float = Field(
+        10.0,
+        description="Hard monthly spend cap USD for Twilio+Deepgram+ElevenLabs combined",
+    )
+    voice_max_record_seconds: int = Field(
+        20, description="Twilio Record max length per turn (seconds)", ge=5, le=120
+    )
+    voice_audio_ttl_seconds: int = Field(
+        900, description="In-memory cache TTL for synthesized MP3 responses", ge=60
+    )
+    voice_public_base_url: Optional[str] = Field(
+        None,
+        description=(
+            "Public HTTPS base URL for voice audio playback "
+            "(default: https://nektool-channels.fly.dev)"
+        ),
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", case_sensitive=False, extra="ignore"
     )
