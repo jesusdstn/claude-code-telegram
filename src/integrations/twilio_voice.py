@@ -153,6 +153,51 @@ def create_outbound_call(
     return result
 
 
+def download_recording(
+    recording_url: str,
+    account_sid: str,
+    auth_token: str,
+    *,
+    fmt: str = "wav",
+    timeout: float = 20.0,
+) -> tuple[bytes, str]:
+    """Download a Twilio Recording with Basic auth.
+
+    Twilio Recordings are private by default — fetching without
+    SID:Token Basic auth returns 401. Deepgram's fetch-by-URL cannot
+    replay those credentials, so we download here and pass raw bytes
+    downstream.
+
+    Returns (audio_bytes, content_type).
+    """
+    # Force a specific extension. Twilio supports .wav, .mp3, .x-wav.
+    base_url = recording_url.rstrip("/")
+    if base_url.endswith((".wav", ".mp3", ".x-wav")):
+        fetch_url = base_url
+    else:
+        fetch_url = f"{base_url}.{fmt}"
+
+    auth = base64.b64encode(f"{account_sid}:{auth_token}".encode()).decode()
+    req = urllib.request.Request(
+        fetch_url,
+        headers={"Authorization": f"Basic {auth}"},
+        method="GET",
+    )
+
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        body = resp.read()
+        ctype = resp.headers.get("content-type") or (
+            "audio/wav" if fmt == "wav" else "audio/mpeg"
+        )
+        logger.info(
+            "twilio.download_recording ok",
+            url=fetch_url,
+            bytes_=len(body),
+            content_type=ctype,
+        )
+        return body, ctype
+
+
 def estimate_call_cost_usd(
     duration_sec: int,
     direction: str = "inbound",

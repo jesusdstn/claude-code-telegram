@@ -290,23 +290,40 @@ def register_voice_routes(app: FastAPI, settings: Settings) -> None:
 
         persona_id = nektool_memory.resolve_persona_id_by_phone(from_number)
 
-        # Deepgram fetches Twilio recording. Append .wav for cleaner format.
-        audio_url = (
-            recording_url if recording_url.endswith(".wav") else recording_url + ".wav"
-        )
-
-        # ─── STT ──
+        # ─── Download recording with Twilio Basic auth, then STT on bytes ──
+        # Twilio Recordings are private — Deepgram fetch-by-URL gets 401.
+        # We download ourselves with SID:Token and pass raw audio to Deepgram.
+        transcript = ""
         try:
-            transcript = await asyncio.to_thread(
-                deepgram_batch.transcribe_url,
-                audio_url,
-                settings.deepgram_api_key or "",
-                model=settings.deepgram_model,
-                language=settings.deepgram_language,
+            audio_bytes, ctype = await asyncio.to_thread(
+                twilio_voice.download_recording,
+                recording_url,
+                settings.twilio_account_sid or "",
+                settings.twilio_auth_token or "",
+                fmt="wav",
             )
         except Exception as exc:
-            logger.warning("voice.stt_failed", error=str(exc), call_sid=call_sid)
-            transcript = ""
+            logger.warning(
+                "voice.recording_download_failed",
+                error=str(exc),
+                call_sid=call_sid,
+            )
+            audio_bytes = b""
+            ctype = "audio/wav"
+
+        if audio_bytes:
+            try:
+                transcript = await asyncio.to_thread(
+                    deepgram_batch.transcribe_bytes,
+                    audio_bytes,
+                    settings.deepgram_api_key or "",
+                    content_type=ctype,
+                    model=settings.deepgram_model,
+                    language=settings.deepgram_language,
+                )
+            except Exception as exc:
+                logger.warning("voice.stt_failed", error=str(exc), call_sid=call_sid)
+                transcript = ""
 
         if not transcript.strip():
             return Response(
