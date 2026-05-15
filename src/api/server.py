@@ -43,6 +43,11 @@ def create_api_app(
 
         register_voice_routes(app, settings)
 
+    # S16 · VoBo workflow (pending approvals + Telegram inline buttons)
+    from .vobo_handler import register_vobo_routes
+
+    register_vobo_routes(app, settings)
+
     @app.post("/webhooks/{provider}")
     async def receive_webhook(
         provider: str,

@@ -399,6 +399,14 @@ class MessageOrchestrator:
             )
         )
 
+        # S16 · VoBo callbacks (approve/reject/detail pending actions)
+        app.add_handler(
+            CallbackQueryHandler(
+                self._inject_deps(self._handle_vobo_callback),
+                pattern=r"^vobo:",
+            )
+        )
+
         logger.info("Agentic handlers registered")
 
     def _register_classic_handlers(self, app: Application) -> None:
@@ -1851,3 +1859,164 @@ class MessageOrchestrator:
                 args=[project_name],
                 success=True,
             )
+
+    async def _handle_vobo_callback(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Handle vobo: callbacks — Jesus aprueba/rechaza acción pendiente.
+
+        callback_data formats:
+            vobo:approve:<id>  → marca approved + dispara executor async
+            vobo:reject:<id>   → marca rejected
+            vobo:detail:<id>   → muestra payload completo
+        """
+        import asyncio
+        import json
+        import os
+        import urllib.request
+        from datetime import datetime, timezone
+
+        query = update.callback_query
+
+        parts = query.data.split(":", 2)
+        if len(parts) != 3:
+            await query.answer("Invalid callback", show_alert=True)
+            return
+
+        _, action, pid_str = parts
+        try:
+            pending_id = int(pid_str)
+        except ValueError:
+            await query.answer("Invalid pending id", show_alert=True)
+            return
+
+        # Solo el chat configurado puede decidir (single-tenant hoy)
+        configured_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+        if configured_chat and str(query.message.chat.id) != configured_chat:
+            await query.answer("Not authorized to decide on this VoBo", show_alert=True)
+            return
+
+        sb_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
+        sb_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+        headers = {
+            "apikey": sb_key,
+            "Authorization": f"Bearer {sb_key}",
+            "Content-Type": "application/json",
+            "Prefer": "return=representation",
+        }
+
+        # Fetch row para obtener action_type + payload
+        def _fetch_row(pid: int) -> dict | None:
+            url = f"{sb_url}/rest/v1/nektool_pending_vobo?id=eq.{pid}&select=*"
+            req = urllib.request.Request(url, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    rows = json.loads(r.read())
+                    return rows[0] if rows else None
+            except Exception as e:
+                logger.error("vobo.fetch_row failed", error=str(e), pending_id=pid)
+                return None
+
+        row = await asyncio.to_thread(_fetch_row, pending_id)
+        if not row:
+            await query.answer("Pending not found", show_alert=True)
+            return
+
+        if action == "detail":
+            preview = json.dumps(row.get("payload", {}), indent=2, ensure_ascii=False)
+            preview = preview[:3500] + "\n[...]" if len(preview) > 3500 else preview
+            await query.answer()
+            try:
+                await query.message.reply_text(
+                    f"📋 Payload pending #{pending_id}\n```\n{preview}\n```",
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                await query.message.reply_text(
+                    f"Payload pending #{pending_id}:\n{preview}"
+                )
+            return
+
+        if row.get("decision") != "pending":
+            await query.answer(
+                f"Already decided ({row.get('decision')})", show_alert=True
+            )
+            return
+
+        new_decision = "approved" if action == "approve" else "rejected"
+
+        def _patch_decision() -> bool:
+            url = f"{sb_url}/rest/v1/nektool_pending_vobo?id=eq.{pending_id}"
+            body = {
+                "decision": new_decision,
+                "decided_at": datetime.now(timezone.utc).isoformat(),
+            }
+            req = urllib.request.Request(
+                url, method="PATCH", headers=headers,
+                data=json.dumps(body).encode(),
+            )
+            try:
+                urllib.request.urlopen(req, timeout=10).read()
+                return True
+            except Exception as e:
+                logger.error("vobo.patch failed", error=str(e), pending_id=pending_id)
+                return False
+
+        ok = await asyncio.to_thread(_patch_decision)
+        if not ok:
+            await query.answer("DB update failed", show_alert=True)
+            return
+
+        await query.answer(
+            "Approved" if new_decision == "approved" else "Rejected",
+            show_alert=False,
+        )
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+            badge = "✅ APROBADO" if new_decision == "approved" else "❌ RECHAZADO"
+            await query.edit_message_text(
+                f"{badge}\n\n{query.message.text}\n\n_Decisión: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}_",
+                parse_mode="Markdown",
+            )
+        except Exception:
+            pass
+
+        # Si approved, disparar action executor en background
+        if new_decision == "approved":
+            from ..integrations.action_executor import execute_action
+
+            async def _execute_and_report() -> None:
+                action_type = row.get("action_type", "")
+                payload = row.get("payload", {}) or {}
+                result = await asyncio.to_thread(execute_action, action_type, payload)
+                # Patch executed_at + result
+                def _patch_result() -> None:
+                    url = f"{sb_url}/rest/v1/nektool_pending_vobo?id=eq.{pending_id}"
+                    body = {
+                        "decision": "executed" if result.get("success") else "failed",
+                        "executed_at": datetime.now(timezone.utc).isoformat(),
+                        "result": result,
+                    }
+                    req = urllib.request.Request(
+                        url, method="PATCH", headers=headers,
+                        data=json.dumps(body).encode(),
+                    )
+                    try:
+                        urllib.request.urlopen(req, timeout=10).read()
+                    except Exception as e:
+                        logger.error("vobo.patch_result failed",
+                                     error=str(e), pending_id=pending_id)
+
+                await asyncio.to_thread(_patch_result)
+
+                # Reportar resultado a Jesus
+                summary = result.get("summary", "executed")
+                emoji = "✅" if result.get("success") else "💥"
+                try:
+                    await query.message.reply_text(
+                        f"{emoji} Ejecutado pending #{pending_id}\n{summary[:1500]}"
+                    )
+                except Exception:
+                    pass
+
+            asyncio.create_task(_execute_and_report())
